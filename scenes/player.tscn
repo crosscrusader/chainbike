@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://biqupegmed4vx"]
 
 [ext_resource type="Script" uid="uid://utt28bv5k7jc" path="res://scripts/player_controller.gd" id="1_3vyb7"]
-[ext_resource type="PackedScene" uid="uid://b3kdal8g7m2t8" path="res://assets/characters/theta/theta.glb" id="2_theta"]
+[ext_resource type="PackedScene" uid="uid://c8t25yyswsffs" path="res://assets/characters/theta/theta3.glb" id="2_theta"]
 [ext_resource type="Script" uid="uid://0m47rm2t4jlb" path="res://scripts/theta_animator.gd" id="3_anim"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_u8vuu"]
