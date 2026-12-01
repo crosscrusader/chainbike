@@ -6,6 +6,9 @@ extends AnimationTree
 ##   THETA_Dive, THETA_Fall, THETA_Crouch  -----------------------/
 ##        state --> aim (Blend2, right arm only, THETA_Aim) --> recoil (OneShot, right arm only) --> output
 ##
+## theta_pose.gd (a SkeletonModifier3D) runs after the tree: it points the arm at the aim
+## target and seats her on the bike.
+##
 ## The aim/recoil layers are filtered to the right arm, so shooting works on the ground,
 ## mid-somersault and while diving.
 
@@ -28,6 +31,13 @@ var _aim_timer := 0.0
 var _loco := 0.0
 var _skeleton: Skeleton3D
 var _state := "ground"
+var _cycle_dir := 1.0
+
+const POSE_SCRIPT := preload("res://scripts/theta_pose.gd")
+## Riding / aiming pose layer (see theta_pose.gd).
+var pose: SkeletonModifier3D
+## World point the arm points at while aiming.
+var aim_point := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -37,6 +47,9 @@ func _ready() -> void:
 	anim_player = get_path_to(player)
 	tree_root = _build_graph(player)
 	active = true
+	pose = POSE_SCRIPT.new()
+	pose.name = "ThetaPose"
+	_skeleton.add_child(pose)
 
 
 func _build_graph(player: AnimationPlayer) -> AnimationNodeBlendTree:
@@ -106,11 +119,12 @@ func _anim(name: String) -> AnimationNodeAnimation:
 	return a
 
 
-## 0 = standing, 1 = full stick.
-func set_locomotion(stick: float, delta: float) -> void:
+## 0 = standing, 1 = full stick. backward plays the cycle in reverse (backing up while aiming).
+func set_locomotion(stick: float, delta: float, backward := false) -> void:
+	_cycle_dir = move_toward(_cycle_dir, -1.0 if backward else 1.0, 10.0 * delta)
 	_loco = lerpf(_loco, clampf(stick, 0.0, 1.0), 1.0 - exp(-12.0 * delta))
 	set("parameters/loco/blend_position", _loco)
-	set("parameters/speed/scale", lerpf(1.0, max_cycle_speed, _loco))
+	set("parameters/speed/scale", lerpf(1.0, max_cycle_speed, _loco) * _cycle_dir)
 
 
 ## "ground", "tuck", "dive", "fall", "crouch" or "roll".
@@ -129,6 +143,15 @@ func shoot() -> void:
 	set("parameters/recoil/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
+## True from the shot until the arm starts to drop.
+func is_holding_aim() -> bool:
+	return _aim_timer > 0.0
+
+
+func get_shoulder_position() -> Vector3:
+	return _skeleton.global_transform * _skeleton.get_bone_global_pose(_skeleton.find_bone("DEF-upper_arm.R")).origin
+
+
 func is_aiming() -> bool:
 	return _aim > 0.5
 
@@ -139,6 +162,8 @@ func _process(delta: float) -> void:
 	var rate := aim_blend_in if target > _aim else aim_blend_out
 	_aim = move_toward(_aim, target, rate * delta)
 	set("parameters/aim/blend_amount", _aim)
+	pose.aim_weight = _aim
+	pose.aim_point = aim_point
 
 
 ## World position of the right index fingertip (the "barrel"), or null if the skeleton is missing.

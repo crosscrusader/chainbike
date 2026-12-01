@@ -8,6 +8,8 @@ extends Camera3D
 @export var target_path: NodePath = ^"../Player"
 @export var pivot_offset := Vector3(0, 1.6, 0)   # point on the player the camera orbits around
 @export var distance := 7.0
+## How far the camera sits over her right shoulder, so the crosshair isn't on her back.
+@export var shoulder_offset := 0.55
 @export var min_pitch_deg := -75.0                # looking down
 @export var max_pitch_deg := 35.0                 # looking up
 @export var follow_sharpness := 18.0              # how tightly the orbit point follows the player
@@ -79,6 +81,8 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not current and event is InputEventMouseMotion:
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var y_sign := -1.0 if invert_mouse_y else 1.0
 		yaw -= event.relative.x * mouse_sensitivity
@@ -101,6 +105,8 @@ func _process(delta: float) -> void:
 	var goal := player.global_position + pivot_offset
 	pivot_pos = pivot_pos.lerp(goal, 1.0 - exp(-follow_sharpness * delta))
 
+	if not current:
+		return
 	var orbit_basis := Basis.from_euler(Vector3(pitch, yaw, 0))
 	var offset_dir := orbit_basis * Vector3.BACK   # +Z = behind the pivot
 
@@ -109,7 +115,16 @@ func _process(delta: float) -> void:
 	zoom_distance = lerpf(zoom_distance, distance, 1.0 - exp(-zoom_sharpness * delta))
 	var allowed := zoom_distance
 	var space := get_world_3d().direct_space_state
+	# Over-the-shoulder: slide the orbit point sideways (as far as walls allow).
+	var center := pivot_pos
+	var side := orbit_basis.x * shoulder_offset
 	_query.transform = Transform3D(Basis.IDENTITY, pivot_pos)
+	_query.motion = side
+	var side_free := space.cast_motion(_query)
+	if side_free.size() >= 1:
+		side *= side_free[0]
+	center += side
+	_query.transform = Transform3D(Basis.IDENTITY, center)
 	_query.motion = offset_dir * zoom_distance
 	var result := space.cast_motion(_query)
 	if result.size() >= 1 and result[0] < 1.0:
@@ -120,8 +135,15 @@ func _process(delta: float) -> void:
 	else:
 		current_distance = lerpf(current_distance, allowed, 1.0 - exp(-zoom_out_sharpness * delta))
 
-	global_position = pivot_pos + offset_dir * current_distance
-	look_at(pivot_pos, Vector3.UP)
+	global_position = center + offset_dir * current_distance
+	look_at(center, Vector3.UP)
+
+
+## Faces a direction and jumps straight to the player (no easing).
+func snap_to(forward: Vector3) -> void:
+	yaw = atan2(-forward.x, -forward.z)
+	pivot_pos = player.global_position + pivot_offset
+	current_distance = distance
 
 
 func _update_stick(delta: float) -> void:

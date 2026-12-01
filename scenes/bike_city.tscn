@@ -1,0 +1,27 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/bike/bike_city.gd" id="1_city"]
+[ext_resource type="Script" path="res://scripts/game_manager.gd" id="2_gm"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/bike.tscn" id="4_bike"]
+[ext_resource type="Script" path="res://scripts/camera.gd" id="5_cam"]
+[ext_resource type="Script" path="res://scripts/bike/chase_camera.gd" id="6_chase"]
+
+[node name="BikeCity" type="Node3D"]
+script = ExtResource("1_city")
+
+[node name="GameManager" type="Node" parent="."]
+script = ExtResource("2_gm")
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+
+[node name="Bike" parent="." instance=ExtResource("4_bike")]
+
+[node name="Camera3D" type="Camera3D" parent="."]
+far = 1500.0
+script = ExtResource("5_cam")
+distance = 4.0
+max_pitch_deg = 80.0
+
+[node name="ChaseCamera" type="Camera3D" parent="."]
+script = ExtResource("6_chase")

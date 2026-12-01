@@ -11,10 +11,13 @@ extends CharacterBody3D
 ##   crouch                 : crouch; crouch + direction = roll
 ##   hold crouch in a flip  : finish the flip head-first and land on her hands
 ##   crouch on touch-down   : roll out of the landing (a hand landing without it handsprings back up)
+##   jump during a roll      : jump (or flip / dive) straight out of it
+##   fire                    : shoots at the crosshair, whichever way she is moving
+##   interact (F) by a bike  : ride it (see mount / dismount)
 ## Whatever she lands on, the body is leaned along the velocity (feet or hands first).
 
 # State Machine
-enum playerState {IDLE, MOVING_GROUND, JUMPING, FALLING, CROUCHING, ROLLING, HAND_LANDING}
+enum playerState {IDLE, MOVING_GROUND, JUMPING, FALLING, CROUCHING, ROLLING, HAND_LANDING, RIDING}
 var currentState: playerState = playerState.IDLE
 var stateHistory = []
 
@@ -58,7 +61,23 @@ var air_mode: AirMode = AirMode.NONE
 @export_group("Shooting")
 @export var bullet_speed := 60.0
 @export var bullet_lifetime := 3.0
+## How far the crosshair looks for something to hit.
+@export var aim_range := 200.0
 const BULLET_SCENE := preload("res://scenes/bullet.tscn")
+
+@export_group("Riding")
+@export var mount_time := 0.35
+
+signal hurt(amount: float)
+## False once she has been wrecked: no more input.
+var alive := true
+var bike: Node3D = null              # the bike she is on, or null
+var _ride_t := 0.0                   # 0 on foot .. 1 seated
+var _mount_from: Transform3D
+var _ride_lean := 0.0
+var _ride_tuck := 0.0
+var _ride_brake := 0.0
+var _ride_air := 0.0
 
 # constants
 const m_speed = 20
@@ -96,7 +115,10 @@ var recover_angle := 0.0
 
 func _ready() -> void:
 	add_to_group("player")
+	process_physics_priority = 10   # after the bike
 	_ensure_crouch_action()
+	_ensure_interact_action()
+	_make_crosshair()
 	currentState = playerState.IDLE
 	stateHistory = [currentState]
 
@@ -108,6 +130,22 @@ func _physics_process(delta: float) -> void:
 			print("State: ", playerState.keys()[currentState])
 		if stateHistory.size() > 16:
 			stateHistory.pop_front()
+
+	_update_aim()
+	if not alive:
+		if currentState != playerState.RIDING:
+			velocity = Vector3(0, velocity.y - GM.gravity * delta, 0)
+			move_and_slide()
+		else:
+			update_riding(delta)
+		return
+	if currentState == playerState.RIDING:
+		update_riding(delta)
+		if Input.is_action_just_pressed("fire"):
+			fire()
+		return
+	_ride_t = move_toward(_ride_t, 0.0, delta / mount_time)
+	animator.pose.ride_weight = smoothstep(0.0, 1.0, _ride_t)
 
 	var crouch := Input.is_action_pressed("crouch")
 
@@ -135,10 +173,12 @@ func _physics_process(delta: float) -> void:
 				# No input: stand still.
 				ground_velocity = Vector3.ZERO
 				velocity = Vector3(0, -0.1, 0)  # tiny push so floor detection stays stable
+				if animator.is_holding_aim():
+					set_facing(get_aim_facing())
 				currentState = playerState.IDLE
 			else:
 				ground_velocity = dir * ground_speed
-				set_facing(dir)  # turns PivotPoint only, never the body
+				set_facing(get_aim_facing() if animator.is_holding_aim() else dir)  # turns PivotPoint only, never the body
 				velocity = Vector3(ground_velocity.x, -0.1, ground_velocity.z)
 				currentState = playerState.MOVING_GROUND
 			update_landing_recover(delta)
@@ -228,6 +268,25 @@ func start_jump() -> void:
 			side_flip = 1 if stick.x > 0.0 else -1
 
 
+## Jump out of a roll: keeps the roll's speed (steered to the stick) and its rotation.
+func jump_out_of_roll() -> void:
+	var was_side := side_flip
+	var angle := wrapf(flip_angle, 0.0, TAU)
+	var speed := maxf(Vector3(velocity.x, 0, velocity.z).length(), m_speed * 0.5)
+	var dir := get_move_direction()
+	if dir.length() < 0.1:
+		dir = move_velocity
+	ground_velocity = Vector3(dir.x, 0, dir.z).normalized() * speed
+	ground_speed = maxf(speed, m_speed)
+	currentState = playerState.JUMPING
+	start_jump()
+	if side_flip == was_side:
+		# Carry the tumble on instead of snapping upright. Nearly done: start a fresh flip.
+		flip_angle = angle - TAU if angle > PI else angle
+		set_body_angle(flip_angle)
+		flip_rate = flip_speed
+
+
 func begin_air(mode: AirMode) -> void:
 	reset_flip_rotation()
 	air_mode = mode
@@ -244,6 +303,9 @@ func update_air_mode(delta: float) -> void:
 	if air_mode != AirMode.PENDING:
 		return
 	jump_timer += delta
+	if flip_rate != 0.0:
+		flip_angle += flip_rate * delta   # still tumbling from the roll she jumped out of
+		set_body_angle(flip_angle)
 	if not Input.is_action_pressed("jump") and jump_timer < short_press_time:
 		# Tap: short hop. With a direction it becomes a no-flip dive onto her hands.
 		if air_velocity.y > 0.0:
@@ -424,6 +486,9 @@ func start_handspring(dir: Vector3, speed: float) -> void:
 
 func update_ground_move(delta: float) -> void:
 	var length := roll_time if currentState == playerState.ROLLING else handspring_time
+	if currentState == playerState.ROLLING and Input.is_action_just_pressed("jump"):
+		jump_out_of_roll()
+		return
 	move_t += delta
 	var k := clampf(move_t / length, 0.0, 1.0)
 	var eased := k * k * (3.0 - 2.0 * k)
@@ -456,6 +521,119 @@ func update_ground_move(delta: float) -> void:
 		currentState = playerState.MOVING_GROUND if get_move_direction() != Vector3.ZERO else playerState.IDLE
 
 
+# ---------------------------------------------------------------- riding
+
+## Gets on a bike (scripts/bike/bike.gd).
+func mount(new_bike: Node3D) -> void:
+	bike = new_bike
+	_mount_from = Transform3D(Basis(Vector3.UP, pivot.rotation.y), global_position)
+	reset_flip_rotation()
+	player_mesh.position.y = 1.0
+	air_mode = AirMode.NONE
+	flip_angle = 0.0
+	recover_t = 0.0
+	velocity = Vector3.ZERO
+	currentState = playerState.RIDING
+	player_collider.set_deferred("disabled", true)
+	bike.set_rider(self)
+
+
+## Gets off to the side, keeping (some of) the bike's speed.
+func dismount() -> void:
+	if bike == null:
+		return
+	var b := bike.global_basis
+	var up: Vector3 = bike.ground_normal
+	var fwd := -b.z
+	var spot := bike.global_position + up * 0.4 - b.x * 1.1
+	# Other side (or on top) if something is in the way.
+	var space := get_world_3d().direct_space_state
+	for offset in [-b.x * 1.1, b.x * 1.1, up * 1.2]:
+		var from := bike.global_position + up * 0.6
+		var q := PhysicsRayQueryParameters3D.create(from, from + offset * 1.5, 1, [get_rid(), bike.get_rid()])
+		if space.intersect_ray(q).is_empty():
+			spot = bike.global_position + up * 0.4 + offset
+			break
+	var bike_velocity: Vector3 = bike.linear_velocity
+	bike.set_rider(null)
+	bike = null
+	global_transform = Transform3D(Basis.IDENTITY, spot)
+	player_collider.set_deferred("disabled", false)
+	set_facing(fwd if Vector2(fwd.x, fwd.z).length() > 0.2 else facing_dir)
+	flip_dir = facing_dir
+	ground_speed = m_speed
+	air_velocity = bike_velocity.limit_length(m_speed) + up * 4.0
+	velocity = air_velocity
+	begin_air(AirMode.HOP)
+	currentState = playerState.FALLING
+
+
+func update_riding(delta: float) -> void:
+	_ride_t = move_toward(_ride_t, 1.0, delta / mount_time)
+	var k := smoothstep(0.0, 1.0, _ride_t)
+	# The model faces +Z and the bike -Z.
+	var seat := Transform3D(bike.global_basis.orthonormalized() * Basis(Vector3.UP, PI), bike.global_position)
+	if _ride_t < 1.0:
+		global_transform = _mount_from.interpolate_with(seat, k)
+		global_position.y += sin(PI * k) * 0.35      # hop on
+	else:
+		global_transform = seat
+	pivot.rotation.y = 0.0               # the whole body is turned instead
+	velocity = bike.linear_velocity
+
+	# Lean with the bike, plus a bit early when steering; tuck with speed, sit up on the brakes.
+	var ease_rate := 1.0 - exp(-7.0 * delta)
+	var want_lean := clampf(bike.lean / 0.75 + bike.steer * 0.25, -1.0, 1.0)
+	_ride_lean = lerpf(_ride_lean, want_lean, ease_rate)
+	var want_tuck := clampf((bike.linear_velocity.length() - 12.0) / 28.0, 0.0, 0.7) + (0.4 if bike.boosting else 0.0)
+	_ride_tuck = lerpf(_ride_tuck, want_tuck, ease_rate)
+	_ride_brake = lerpf(_ride_brake, bike.brake if bike.linear_velocity.length() > 3.0 else 0.0, ease_rate)
+	_ride_air = lerpf(_ride_air, 1.0 if bike.air_time > 0.15 else 0.0, ease_rate)
+	var p = animator.pose
+	p.ride_weight = k
+	p.lean = _ride_lean
+	p.tuck = _ride_tuck
+	p.sit_up = _ride_brake
+	p.stand = _ride_air
+	p.shake = clampf(0.3 + bike.linear_velocity.length() / 30.0, 0.0, 1.0)
+	animator.set_state("ground")
+	animator.set_locomotion(0.0, delta)
+
+
+func take_damage(amount: float, knock := Vector3.ZERO) -> void:
+	if not alive:
+		return
+	hurt.emit(amount)
+	if knock != Vector3.ZERO and currentState != playerState.RIDING:
+		air_velocity = Vector3(knock.x, 6.0, knock.z)
+		velocity = air_velocity
+		ground_speed = m_speed
+		begin_air(AirMode.HOP)
+		currentState = playerState.FALLING
+
+
+func _ensure_interact_action() -> void:
+	# F / gamepad B, unless the project defines "interact".
+	if InputMap.has_action("interact"):
+		return
+	InputMap.add_action("interact")
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_F
+	InputMap.action_add_event("interact", ev)
+	var pad := InputEventJoypadButton.new()
+	pad.button_index = JOY_BUTTON_B
+	InputMap.action_add_event("interact", pad)
+
+
+func _make_crosshair() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "Crosshair"
+	add_child(layer)
+	var cross := Control.new()
+	cross.set_script(preload("res://scripts/crosshair.gd"))
+	layer.add_child(cross)
+
+
 func _ensure_crouch_action() -> void:
 	# Fallback binding if the project doesn't define "crouch": C / left Ctrl / gamepad B.
 	if InputMap.has_action("crouch"):
@@ -477,7 +655,8 @@ func update_animation(delta: float) -> void:
 		playerState.IDLE, playerState.MOVING_GROUND:
 			animator.set_state("ground")
 			var stick := Input.get_vector("move_left", "move_right", "move_forward", "move_backward").length()
-			animator.set_locomotion(stick if currentState == playerState.MOVING_GROUND else 0.0, delta)
+			var backing_up := ground_velocity.dot(facing_dir) < -0.3 * ground_velocity.length()
+			animator.set_locomotion(stick if currentState == playerState.MOVING_GROUND else 0.0, delta, backing_up and stick > 0.0)
 		playerState.CROUCHING:
 			animator.set_state("crouch")
 		playerState.ROLLING:
@@ -501,17 +680,58 @@ func update_animation(delta: float) -> void:
 					animator.set_state("fall")
 
 
+# ---------------------------------------------------------------- shooting
+
+## World point under the crosshair (or far along the camera's view).
+func get_aim_point() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return global_position + Vector3.UP * 1.4 + facing_dir * aim_range
+	var center := get_viewport().get_visible_rect().size * 0.5
+	var from := cam.project_ray_origin(center)
+	var dir := cam.project_ray_normal(center)
+	# Start level with her, so things between the camera and her back don't count.
+	var chest := global_position + global_basis.y * 1.4
+	var start := from + dir * maxf((chest - from).dot(dir) + 0.6, 0.0)
+	var q := PhysicsRayQueryParameters3D.create(start, start + dir * aim_range, 1 | 4 | 8, [get_rid()])
+	q.collide_with_areas = true
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.position if hit else start + dir * aim_range
+
+
+## The camera's horizontal forward.
+func get_aim_facing() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	var f := -cam.global_basis.z if cam else facing_dir
+	f.y = 0
+	return f.normalized() if f.length_squared() > 0.0001 else facing_dir
+
+
+func _update_aim() -> void:
+	if animator.is_aiming():
+		animator.aim_point = get_aim_point()
+
+
 func fire() -> void:
+	var target := get_aim_point()
+	animator.aim_point = target
+	animator.shoot()
+	# On the ground she turns to shoot; in the air only the arm does.
+	if currentState in [playerState.IDLE, playerState.MOVING_GROUND, playerState.CROUCHING]:
+		set_facing(get_aim_facing())
 	var bullet: RigidBody3D = BULLET_SCENE.instantiate()
 	# Add to the level (not the player) so the bullet doesn't move with the player.
 	get_tree().current_scene.add_child(bullet)
-	var dir := facing_dir
-	animator.shoot()
-	var muzzle = animator.get_muzzle_position()
-	bullet.global_position = muzzle if muzzle != null else pivot.global_position + Vector3.UP * 1.4 + dir * 1.0
+	# The arm only swings up on the next frame, so work out where the fingertip will be.
+	var shoulder: Vector3 = animator.get_shoulder_position()
+	var muzzle := shoulder + (target - shoulder).normalized() * minf(0.75, shoulder.distance_to(target) * 0.5)
+	var dir := (target - muzzle).normalized()
+	bullet.global_position = muzzle
 	bullet.add_collision_exception_with(self)  # the hand can be inside the capsule
-	bullet.look_at(bullet.global_position + dir)
+	if bike:
+		bullet.add_collision_exception_with(bike)
+	bullet.look_at(bullet.global_position + dir, Vector3.RIGHT if absf(dir.y) > 0.99 else Vector3.UP)
 	bullet.gravity_scale = 0.0
-	bullet.linear_velocity = dir * bullet_speed
+	bullet.linear_velocity = dir * bullet_speed + (bike.linear_velocity.project(dir) if bike else Vector3.ZERO)
 	# Clean up after a few seconds so bullets don't pile up forever.
 	get_tree().create_timer(bullet_lifetime).timeout.connect(bullet.queue_free)
