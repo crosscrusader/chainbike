@@ -22,13 +22,17 @@ extends RigidBody3D
 signal damaged(amount: float)
 signal wrecked
 
-const WHEEL_RADIUS := 0.35
-const FRONT := Vector3(0, 0, -1.114)   # front axle in model space (from chainbike.glb)
-const REAR := Vector3(0, 0, 0.717)     # rear axle
-const SUSP_MOUNT := 0.3                # wheel centre height at full compression
-const SUSP_TRAVEL := 0.36              # suspension travel
-const BUMP_LIFT := 0.12                # rigid tire collider sits this far above the axle
-const BUMP_RADIUS := 0.32              # (it takes over if the suspension bottoms out or a wall is hit head on)
+## How big the bike is compared to chainbike.glb as modelled. Every length below (wheels,
+## axles, suspension, colliders, saws) is the model's size times this. The rider pose
+## (theta_pose.gd) and the chase camera read it too.
+const SIZE := 2.0
+const WHEEL_RADIUS := 0.35 * SIZE
+const FRONT := Vector3(0, 0, -1.114) * SIZE   # front axle in model space (from chainbike.glb)
+const REAR := Vector3(0, 0, 0.717) * SIZE     # rear axle
+const SUSP_MOUNT := 0.3 * SIZE                # wheel centre height at full compression
+const SUSP_TRAVEL := 0.36 * SIZE              # suspension travel
+const BUMP_LIFT := 0.12 * SIZE                # rigid tire collider sits this far above the axle
+const BUMP_RADIUS := 0.32 * SIZE              # (it takes over if the suspension bottoms out or a wall is hit head on)
 
 @export_group("Engine")
 @export var max_accel := 11.0          # m/s^2, launch acceleration (0-100 km/h in ~2.6 s)
@@ -38,9 +42,11 @@ const BUMP_RADIUS := 0.32              # (it takes over if the suspension bottom
 @export var rolling_resist := 0.02     # m/s^2 per m/s
 @export var reverse_speed := 5.0
 @export_group("Suspension")
-@export var spring_k := 26000.0        # N/m per wheel
-@export var spring_k3 := 600000.0      # progressive (cubic) term
-@export var damper := 3000.0           # N/(m/s) per wheel
+# Tuned at SIZE 1 (26000 / 600000 / 3000) and divided by SIZE, SIZE^3 and sqrt(SIZE)
+# so the bigger bike sags and bottoms out at the same fraction of its (longer) travel.
+@export var spring_k := 26000.0 / SIZE              # N/m per wheel
+@export var spring_k3 := 600000.0 / pow(SIZE, 3.0)  # progressive (cubic) term
+@export var damper := 3000.0 / sqrt(SIZE)           # N/(m/s) per wheel
 @export_group("Brakes and tires")
 @export var brake_decel := 13.0
 @export var tire_mu := 1.25
@@ -56,10 +62,10 @@ const BUMP_RADIUS := 0.32              # (it takes over if the suspension bottom
 @export var stick_accel := 22.0        # m/s^2 pressing the tires into a wall, at any speed
 @export var stick_reach := 5.0         # how close (m) a wall must be to pull an airborne bike in
 @export var stick_lookahead := 0.35    # seconds of flight to look ahead for a wall to land on
-@export var wrap_radius := 1.4         # how tightly the bike curls over roof edges and corners
+@export var wrap_radius := 1.4 * SIZE  # how tightly the bike curls over roof edges and corners
 @export_group("Saws")
 @export var saw_dps := 12.0
-@export var saw_reach := 0.75           # hit radius around each wheel saw (m)
+@export var saw_reach := 0.75 * SIZE    # hit radius around each wheel saw (m)
 @export var saw_spin_speed := 45.0     # rad/s at full spin
 
 var hp := 100.0
@@ -117,7 +123,7 @@ func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0, 0.15, -0.2)
+	center_of_mass = Vector3(0, 0.15, -0.2) * SIZE
 	angular_damp = 1.0
 	var pm := PhysicsMaterial.new()
 	pm.friction = 0.0   # all tire friction is computed in _integrate_forces
@@ -128,9 +134,9 @@ func _ready() -> void:
 	_add_wheel_collider(REAR + Vector3(0, BUMP_LIFT, 0))
 	var chassis := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(0.45, 0.45, 1.3)
+	box.size = Vector3(0.45, 0.45, 1.3) * SIZE
 	chassis.shape = box
-	chassis.position = Vector3(0, 0.5, -0.2)
+	chassis.position = Vector3(0, 0.5, -0.2) * SIZE
 	add_child(chassis)
 
 	_load_model()
@@ -150,6 +156,7 @@ func _load_model() -> void:
 	var packed := load("res://assets/bike/chainbike.glb") as PackedScene
 	if packed:
 		_model = packed.instantiate()
+		_model.scale = Vector3.ONE * SIZE
 		add_child(_model)
 		for pattern in ["*wheel_f*", "*tire_f*"]:
 			for n in _model.find_children(pattern, "", true, false):
@@ -160,6 +167,7 @@ func _load_model() -> void:
 	else:
 		# Fallback placeholder if the model is missing.
 		_model = Node3D.new()
+		_model.scale = Vector3.ONE * SIZE
 		add_child(_model)
 		var mi := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -324,7 +332,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			comp = ray_len - mount.distance_to(hit.position)
 			var comp_rate: float = 0.0
 			if _prev_comp[wi] > 0.0:
-				comp_rate = clampf((comp - _prev_comp[wi]) / dt, -4.0, 4.0)
+				comp_rate = clampf((comp - _prev_comp[wi]) / dt, -4.0 * SIZE, 4.0 * SIZE)
 			# Progressive spring: soft for bumps, very stiff near the end of
 			# travel so hard landings and quarter-pipe compressions don't
 			# bottom out onto the rigid tire collider.
@@ -346,7 +354,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			continue
 		var p := state.get_contact_local_position(i)
 		var best := -1
-		var best_d := BUMP_RADIUS + 0.2
+		var best_d := BUMP_RADIUS + 0.2 * SIZE
 		for wi in 2:
 			var d: float = (bump_centers[wi] - p).length()
 			if d < best_d:
@@ -600,7 +608,7 @@ func _air_reference(space: PhysicsDirectSpaceState3D, pos: Vector3, up: Vector3,
 			return _blend_dir(ground_normal, best_n, clampf(dt * 12.0, 0.0, 1.0))
 	_wrap_time = 0.0
 	# 3. Free flight.
-	var q := PhysicsRayQueryParameters3D.create(pos, pos - up * 2.5, 1, [get_rid()])
+	var q := PhysicsRayQueryParameters3D.create(pos, pos - up * 2.5 * SIZE, 1, [get_rid()])
 	var below := space.intersect_ray(q)
 	if below:
 		return _blend_dir(ground_normal, below.normal, clampf(dt * 6.0, 0.0, 1.0))
@@ -615,9 +623,9 @@ func _find_wrap(space: PhysicsDirectSpaceState3D, pos: Vector3, dir: Vector3) ->
 		if absf(dir.dot(_left_normal)) > 0.7:
 			return Vector3.ZERO
 		fwd_dir = dir.slide(_left_normal).normalized()
-	for depth in [1.0, 2.0, 3.2]:
-		var from: Vector3 = pos - _left_normal * depth + fwd_dir * 0.5
-		var q := PhysicsRayQueryParameters3D.create(from, from - fwd_dir * 7.0, 1, [get_rid()])
+	for depth in [1.0 * SIZE, 2.0 * SIZE, 3.2 * SIZE]:
+		var from: Vector3 = pos - _left_normal * depth + fwd_dir * 0.5 * SIZE
+		var q := PhysicsRayQueryParameters3D.create(from, from - fwd_dir * 7.0 * SIZE, 1, [get_rid()])
 		var hit := space.intersect_ray(q)
 		if hit and hit.collider is Node and (hit.collider as Node).is_in_group("building") and hit.normal.dot(fwd_dir) > 0.6:
 			_wrap_fwd = fwd_dir
@@ -647,7 +655,7 @@ func _do_reset(state: PhysicsDirectBodyState3D) -> void:
 	if hit:
 		origin = hit.position
 	var bs := Basis.looking_at(fwd, Vector3.UP)
-	state.transform = Transform3D(bs, origin + Vector3.UP * 0.8)
+	state.transform = Transform3D(bs, origin + Vector3.UP * 0.8 * SIZE)
 	state.linear_velocity = Vector3.ZERO
 	state.angular_velocity = Vector3.ZERO
 	ground_normal = Vector3.UP
@@ -672,6 +680,6 @@ func place_at(pos: Vector3, facing: Vector3) -> void:
 	ground_normal = Vector3.UP
 	surface_down = Vector3.DOWN
 	lean = 0.0
-	var xf := Transform3D(Basis.looking_at(facing, Vector3.UP), pos + Vector3.UP * 0.6)
+	var xf := Transform3D(Basis.looking_at(facing, Vector3.UP), pos + Vector3.UP * 0.6 * SIZE)
 	global_transform = xf
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xf)

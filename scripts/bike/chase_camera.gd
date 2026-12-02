@@ -38,7 +38,8 @@ func snap() -> void:
 	_heading = -target.global_transform.basis.z
 	_up = Vector3.UP
 	_look = target.global_position
-	global_position = target.global_position - _heading * 7.0 + Vector3.UP * 2.5
+	var k := _size()
+	global_position = target.global_position - _heading * 7.0 * k + Vector3.UP * 2.5 * k
 	look_at(_look, Vector3.UP)
 
 
@@ -47,6 +48,12 @@ func begin_from_here() -> void:
 	_heading = -target.global_transform.basis.z
 	_up = Vector3.UP
 	_look = global_position - global_basis.z * 4.0
+
+
+## Distances below were tuned for the bike at SIZE 1; they grow with it, a bit less than
+## proportionally so the bike still reads big on screen.
+func _size() -> float:
+	return 1.0 + (Bike.SIZE - 1.0) * 0.75
 
 
 func shake(amount: float) -> void:
@@ -60,8 +67,9 @@ static func _ease(rate: float, dt: float) -> float:
 func _physics_process(dt: float) -> void:
 	if not current or target == null or not is_instance_valid(target):
 		return
+	var sk := _size()
 	var b := target.global_transform.basis
-	var bpos := target.global_position + b.y * 0.6
+	var bpos := target.global_position + b.y * 0.6 * Bike.SIZE
 
 	# Up vector: lean partway toward the surface the bike rides on (walls!).
 	var surf_up := target.ground_normal if target.air_time < 0.6 else Vector3.UP
@@ -82,10 +90,10 @@ func _physics_process(dt: float) -> void:
 		_heading = _heading.normalized()
 
 	var spd := v.length()
-	var dist := 6.5 + spd * 0.06
-	var height := 2.0 + spd * 0.015
+	var dist := 6.5 * sk + spd * 0.06
+	var height := 2.0 * sk + spd * 0.015
 	var desired := bpos - _heading * dist + _up * height
-	var look := bpos + _heading * (3.0 + spd * 0.08) + _up * 1.3   # keeps the crosshair above her head
+	var look := bpos + _heading * (3.0 * sk + spd * 0.08) + _up * 1.3 * sk   # keeps the crosshair above her head
 	var side_vec := _heading.cross(_up).normalized()
 
 	# ---- Cinematic framing ----
@@ -93,9 +101,9 @@ func _physics_process(dt: float) -> void:
 	var kaiju_w := 0.0
 	if cinematic:
 		var best := 55.0
-		for k in kaijus:
-			if is_instance_valid(k) and not k.dead:
-				var hp: Vector3 = k.head_position()
+		for kj in kaijus:
+			if is_instance_valid(kj) and not kj.dead:
+				var hp: Vector3 = kj.head_position()
 				var d := hp.distance_to(bpos)
 				if d < best:
 					best = d
@@ -109,7 +117,7 @@ func _physics_process(dt: float) -> void:
 		if want_side == 0.0:
 			want_side = 1.0
 		_side = lerpf(_side, want_side, _ease(1.0, dt))
-		var c_pos := bpos - _heading * dist * 0.7 + side_vec * _side * 7.0 + _up * 0.8
+		var c_pos := bpos - _heading * dist * 0.7 + side_vec * _side * 7.0 * sk + _up * 0.8 * sk
 		var c_look := bpos.lerp(kaiju_pos, 0.45)
 		desired = desired.lerp(c_pos, _cine_w)
 		look = look.lerp(c_look, _cine_w)
@@ -117,7 +125,7 @@ func _physics_process(dt: float) -> void:
 	var air := 1.0 if (cinematic and target.air_time > 0.35 and spd > 10.0) else 0.0
 	_air_w = lerpf(_air_w, air, _ease(2.0, dt))
 	if _air_w > 0.01:
-		var a_pos := bpos + side_vec * 8.0 - _heading * 2.0 - _up * 0.5
+		var a_pos := bpos + side_vec * 8.0 * sk - _heading * 2.0 * sk - _up * 0.5 * sk
 		desired = desired.lerp(a_pos, _air_w * 0.8)
 		look = look.lerp(bpos, _air_w * 0.6)
 

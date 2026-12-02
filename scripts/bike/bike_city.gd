@@ -10,7 +10,7 @@ const BLOB_COUNT := 16
 const CITY_SEED := 1337
 
 ## How close Theta has to be to get on the bike.
-@export var mount_distance := 3.5
+@export var mount_distance := 2.0 + 1.5 * Bike.SIZE
 
 @onready var player: CharacterBody3D = $Player
 @onready var bike: Bike = $Bike
@@ -119,7 +119,7 @@ func _set_mode(now_riding: bool) -> void:
 ## Puts the bike down next to Theta (in case it is parked somewhere out of reach).
 func _call_bike() -> void:
 	var fwd: Vector3 = player.facing_dir
-	var pos: Vector3 = player.global_position + fwd.cross(Vector3.UP) * 2.0
+	var pos: Vector3 = player.global_position + fwd.cross(Vector3.UP) * 2.0 * Bike.SIZE
 	var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 3.0, pos + Vector3.DOWN * 200.0, 1, [player.get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if hit and hit.normal.y > 0.8:

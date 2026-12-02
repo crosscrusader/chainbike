@@ -16,10 +16,14 @@ var sit_up := 0.0                    # braking
 var stand := 0.0                     # airborne: up on the pegs
 var shake := 0.0                     # engine / road vibration
 
-# Contact points, measured on chainbike.glb (skeleton space = bike space turned 180 degrees).
-const SEAT := Vector3(0, 0.49, -0.03)
-const GRIP := Vector3(0.325, 0.475, 0.565)      # left; mirrored for the right
-const PEG := Vector3(0.25, 0.16, -0.24)       # left ankle
+# Contact points, measured on chainbike.glb at Bike.SIZE 2 (skeleton space = bike space
+# turned 180 degrees) and scaled if the bike size changes. On the big bike she sits in the
+# dip at the front of the seat, against the tank, so she can reach the bars.
+const _K := Bike.SIZE / 2.0
+const SEAT := Vector3(0, 0.97, 0.24) * _K           # hips, up against the tank (seat surface is ~0.8 here)
+const GRIP := Vector3(0.65, 0.95, 1.13) * _K        # left bar end (bar is at y 0.91-0.97); mirrored for the right
+const BAR_INNER := 0.4 * _K                         # hands slide in along the bar to here if the ends are out of reach
+const PEG := Vector3(0.44, 0.3, -0.56) * _K         # left ankle: ball of the foot on the rear-set footpeg (plate at 0.45, 0.15, -0.52)
 const SPINE := ["DEF-spine.001", "DEF-spine.002", "DEF-spine.003"]
 const NECK := ["DEF-spine.004", "DEF-spine.005"]
 
@@ -85,7 +89,7 @@ func _ride(sk: Skeleton3D) -> void:
 	# Hips: on the seat, sliding to the inside of the turn; off the seat in the air.
 	var buzz := sin(_t * 47.0) * 0.004 * shake
 	var hip_pos := SEAT + Vector3(lean * 0.13, stand * 0.16 + buzz - absf(lean) * 0.02, tuck * -0.04 + stand * 0.05)
-	var pitch := 0.50 + tuck * 0.28 - sit_up * 0.22 + stand * 0.1
+	var pitch := 0.64 + tuck * 0.16 - sit_up * 0.18 + stand * 0.06   # forward bend; ~0.64 puts her shoulders within reach of the bars
 	var hip_rot := Basis(Vector3.UP, lean * 0.22) * Basis(Vector3.BACK, -lean * 0.16) * Basis(Vector3.RIGHT, pitch * 0.55)
 	var parent := sk.get_bone_parent(hips)
 	var pg := sk.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
@@ -113,15 +117,14 @@ func _ride(sk: Skeleton3D) -> void:
 		# Leg: the inside knee drops out toward the ground, the outside one grips the tank.
 		var inside := clampf(lean * side, 0.0, 1.0)
 		var peg := Vector3(PEG.x * side, PEG.y, PEG.z)
-		var knee_pole := Vector3(side * (0.35 + inside * 1.3), 0.75 - inside * 0.5, 1.0)
+		var knee_pole := Vector3(side * (0.4 + inside * 1.3), 0.3 - inside * 0.3, 1.0)
 		_two_bone(sk, "DEF-thigh" + s, "DEF-shin" + s, "DEF-foot" + s, peg, knee_pole)
 		var foot := _id(sk, "DEF-foot" + s)
 		_set_global_basis(sk, foot, Basis(Vector3.UP, side * (0.1 + inside * 0.3)) * Basis(Vector3.RIGHT, 0.35) * sk.get_bone_global_rest(foot).basis)
 		# Arm: hand on the grip, elbow out and down.
-		var grip := Vector3(GRIP.x * side, GRIP.y, GRIP.z)
 		var hand := _id(sk, "DEF-hand" + s)
-		var wrist := grip + Vector3(side * 0.01, 0.05, -0.09)
-		_two_bone(sk, "DEF-upper_arm" + s, "DEF-forearm" + s, "DEF-hand" + s, wrist, Vector3(side * 1.0, -0.7, -0.4))
+		var wrist := _bar_wrist(sk, s, side)
+		_two_bone(sk, "DEF-upper_arm" + s, "DEF-forearm" + s, "DEF-hand" + s, wrist, Vector3(side * 1.0, -0.15, -0.3))   # elbows out, clear of the tank
 		var g := sk.get_bone_global_pose(hand)
 		var fingers := Vector3(-side * 0.1, -0.35, 1.0).normalized()
 		_set_global_basis(sk, hand, Basis(Quaternion(g.basis.y.normalized(), fingers)) * g.basis)
@@ -129,6 +132,21 @@ func _ride(sk: Skeleton3D) -> void:
 	if ride_weight < 0.999:
 		_blend_back(sk, before, ride_weight)
 		sk.set_bone_pose_position(hips, hips_before.lerp(sk.get_bone_pose_position(hips), ride_weight))
+
+
+## Where the wrist goes: on the bar as far out toward the grip as her arm reaches.
+func _bar_wrist(sk: Skeleton3D, s: String, side: float) -> Vector3:
+	var shoulder := sk.get_bone_global_pose(_id(sk, "DEF-upper_arm" + s)).origin
+	var elbow := sk.get_bone_global_pose(_id(sk, "DEF-forearm" + s)).origin
+	var hand := sk.get_bone_global_pose(_id(sk, "DEF-hand" + s)).origin
+	var reach := (shoulder.distance_to(elbow) + elbow.distance_to(hand)) * 0.96
+	var wrist := Vector3.ZERO
+	for i in 9:
+		var x := lerpf(GRIP.x, BAR_INNER, i / 8.0)
+		wrist = Vector3(x * side + side * 0.01, GRIP.y + 0.05, GRIP.z - 0.09)
+		if shoulder.distance_to(wrist) <= reach:
+			break
+	return wrist
 
 
 # ---------------------------------------------------------------- helpers

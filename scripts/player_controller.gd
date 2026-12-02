@@ -543,16 +543,17 @@ func dismount() -> void:
 	if bike == null:
 		return
 	var b := bike.global_basis
+	var s: float = Bike.SIZE
 	var up: Vector3 = bike.ground_normal
 	var fwd := -b.z
-	var spot := bike.global_position + up * 0.4 - b.x * 1.1
+	var spot := bike.global_position + up * 0.4 * s - b.x * 1.1 * s
 	# Other side (or on top) if something is in the way.
 	var space := get_world_3d().direct_space_state
-	for offset in [-b.x * 1.1, b.x * 1.1, up * 1.2]:
-		var from := bike.global_position + up * 0.6
+	for offset in [-b.x * 1.1 * s, b.x * 1.1 * s, up * 1.2 * s]:
+		var from := bike.global_position + up * 0.6 * s
 		var q := PhysicsRayQueryParameters3D.create(from, from + offset * 1.5, 1, [get_rid(), bike.get_rid()])
 		if space.intersect_ray(q).is_empty():
-			spot = bike.global_position + up * 0.4 + offset
+			spot = bike.global_position + up * 0.4 * s + offset
 			break
 	var bike_velocity: Vector3 = bike.linear_velocity
 	bike.set_rider(null)
@@ -575,7 +576,7 @@ func update_riding(delta: float) -> void:
 	var seat := Transform3D(bike.global_basis.orthonormalized() * Basis(Vector3.UP, PI), bike.global_position)
 	if _ride_t < 1.0:
 		global_transform = _mount_from.interpolate_with(seat, k)
-		global_position.y += sin(PI * k) * 0.35      # hop on
+		global_position.y += sin(PI * k) * 0.35 * Bike.SIZE   # hop on
 	else:
 		global_transform = seat
 	pivot.rotation.y = 0.0               # the whole body is turned instead
