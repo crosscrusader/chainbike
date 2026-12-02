@@ -25,7 +25,7 @@ signal wrecked
 ## How big the bike is compared to chainbike.glb as modelled. Every length below (wheels,
 ## axles, suspension, colliders, saws) is the model's size times this. The rider pose
 ## (theta_pose.gd) and the chase camera read it too.
-const SIZE := 2.0
+const SIZE := 1.5
 const WHEEL_RADIUS := 0.35 * SIZE
 const FRONT := Vector3(0, 0, -1.114) * SIZE   # front axle in model space (from chainbike.glb)
 const REAR := Vector3(0, 0, 0.717) * SIZE     # rear axle

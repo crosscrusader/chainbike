@@ -16,14 +16,14 @@ var sit_up := 0.0                    # braking
 var stand := 0.0                     # airborne: up on the pegs
 var shake := 0.0                     # engine / road vibration
 
-# Contact points, measured on chainbike.glb at Bike.SIZE 2 (skeleton space = bike space
-# turned 180 degrees) and scaled if the bike size changes. On the big bike she sits in the
-# dip at the front of the seat, against the tank, so she can reach the bars.
+# Contact points on chainbike.glb, measured at Bike.SIZE 2 (skeleton space = bike space turned
+# 180 degrees) and scaled to the current size. Her own offsets from them (hip above the
+# seat, ankle above the peg) are body measurements and do not scale.
 const _K := Bike.SIZE / 2.0
-const SEAT := Vector3(0, 0.97, 0.24) * _K           # hips, up against the tank (seat surface is ~0.8 here)
-const GRIP := Vector3(0.65, 0.95, 1.13) * _K        # left bar end (bar is at y 0.91-0.97); mirrored for the right
-const BAR_INNER := 0.4 * _K                         # hands slide in along the bar to here if the ends are out of reach
-const PEG := Vector3(0.44, 0.3, -0.56) * _K         # left ankle: ball of the foot on the rear-set footpeg (plate at 0.45, 0.15, -0.52)
+const SEAT := Vector3(0, 0.76, 0.2) * _K + Vector3(0, 0.2, 0)          # hips: seat dip + her seated hip height
+const GRIP := Vector3(0.65, 0.95, 1.13) * _K                           # left bar end; mirrored for the right
+const BAR_INNER := 0.4 * _K                                            # hands slide in along the bar to here if the ends are out of reach
+const PEG := Vector3(0.45, 0.17, -0.52) * _K + Vector3(0, 0.1, -0.06)  # left ankle: ball of the foot on the footpeg plate
 const SPINE := ["DEF-spine.001", "DEF-spine.002", "DEF-spine.003"]
 const NECK := ["DEF-spine.004", "DEF-spine.005"]
 
@@ -89,7 +89,7 @@ func _ride(sk: Skeleton3D) -> void:
 	# Hips: on the seat, sliding to the inside of the turn; off the seat in the air.
 	var buzz := sin(_t * 47.0) * 0.004 * shake
 	var hip_pos := SEAT + Vector3(lean * 0.13, stand * 0.16 + buzz - absf(lean) * 0.02, tuck * -0.04 + stand * 0.05)
-	var pitch := 0.64 + tuck * 0.16 - sit_up * 0.18 + stand * 0.06   # forward bend; ~0.64 puts her shoulders within reach of the bars
+	var pitch := 0.58 + tuck * 0.25 - sit_up * 0.2 + stand * 0.08   # forward bend toward the bars
 	var hip_rot := Basis(Vector3.UP, lean * 0.22) * Basis(Vector3.BACK, -lean * 0.16) * Basis(Vector3.RIGHT, pitch * 0.55)
 	var parent := sk.get_bone_parent(hips)
 	var pg := sk.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
@@ -117,7 +117,7 @@ func _ride(sk: Skeleton3D) -> void:
 		# Leg: the inside knee drops out toward the ground, the outside one grips the tank.
 		var inside := clampf(lean * side, 0.0, 1.0)
 		var peg := Vector3(PEG.x * side, PEG.y, PEG.z)
-		var knee_pole := Vector3(side * (0.4 + inside * 1.3), 0.3 - inside * 0.3, 1.0)
+		var knee_pole := Vector3(side * (0.08 + inside * 1.3), 0.3 - inside * 0.3, 1.0)   # knees in against the tank
 		_two_bone(sk, "DEF-thigh" + s, "DEF-shin" + s, "DEF-foot" + s, peg, knee_pole)
 		var foot := _id(sk, "DEF-foot" + s)
 		_set_global_basis(sk, foot, Basis(Vector3.UP, side * (0.1 + inside * 0.3)) * Basis(Vector3.RIGHT, 0.35) * sk.get_bone_global_rest(foot).basis)
