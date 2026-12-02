@@ -34,8 +34,11 @@ var _state := "ground"
 var _cycle_dir := 1.0
 
 const POSE_SCRIPT := preload("res://scripts/theta_pose.gd")
+const JIGGLE_SCRIPT := preload("res://scripts/theta_jiggle.gd")
 ## Riding / aiming pose layer (see theta_pose.gd).
 var pose: SkeletonModifier3D
+## Butt jiggle layer (see theta_jiggle.gd), runs after the pose.
+var jiggle: SkeletonModifier3D
 ## World point the arm points at while aiming.
 var aim_point := Vector3.ZERO
 
@@ -44,12 +47,16 @@ func _ready() -> void:
 	var model := get_node(model_path)
 	var player: AnimationPlayer = model.find_child("AnimationPlayer", true, false)
 	_skeleton = model.find_child("Skeleton3D", true, false)
+	jiggle = JIGGLE_SCRIPT.new()
+	jiggle.name = "ThetaJiggle"
+	jiggle.setup(_skeleton)
 	anim_player = get_path_to(player)
 	tree_root = _build_graph(player)
 	active = true
 	pose = POSE_SCRIPT.new()
 	pose.name = "ThetaPose"
 	_skeleton.add_child(pose)
+	_skeleton.add_child(jiggle)
 
 
 func _build_graph(player: AnimationPlayer) -> AnimationNodeBlendTree:
