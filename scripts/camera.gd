@@ -101,9 +101,13 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_update_stick(delta)
 
-	# Follow the player smoothly.
+	# Follow the player: locked on horizontally (a lagging follow left her ~1 m ahead of the
+	# screen centre at run speed, so she seemed to pop forward when she started moving);
+	# eased vertically so jumps and landings stay smooth.
 	var goal := player.global_position + pivot_offset
-	pivot_pos = pivot_pos.lerp(goal, 1.0 - exp(-follow_sharpness * delta))
+	pivot_pos.x = goal.x
+	pivot_pos.z = goal.z
+	pivot_pos.y = lerpf(pivot_pos.y, goal.y, 1.0 - exp(-follow_sharpness * delta))
 
 	if not current:
 		return

@@ -11,23 +11,26 @@ var _msg_time := 0.0
 var _help: Label
 var _prompt: Label
 
-const HELP_BIKE := "W / RT  throttle      S / LT  brake / reverse\nA D / stick  steer + lean      SPACE / A  boost (hold over an edge to launch)\nMOUSE / RB  shoot      F / B  get off      R / Y  reset bike\nIn the air: W = nose down, S = nose up      C  cinematic camera      ENTER  restart"
+const HELP_BIKE := "W / RT  throttle      S / LT  brake / reverse\nA D / stick  steer + lean      SPACE / A  boost      SHIFT / LB  hold to stick to any surface\nMOUSE / RB  shoot      F / B  get off      R / Y  reset bike\nIn the air: W = nose down, S = nose up      C  cinematic camera      ENTER  restart"
 const HELP_FOOT := "WASD  run      SPACE  jump      SHIFT  crouch / roll (SPACE jumps out of a roll)\nMOUSE / RB  shoot where the camera points\nF / B  ride the bike when you are next to it      R / Y  call the bike      ENTER  restart"
 
 
+const FONT := preload("res://assets/fonts/BodoniXT.ttf")
+
+
 func _ready() -> void:
-	_speed = _label(44, Vector2(1, 1), Rect2(-360, -90, 330, 60))
+	_speed = _label(32, Vector2(1, 1), Rect2(-360, -76, 330, 46))
 	_speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_score = _label(30, Vector2(0, 0), Rect2(30, 20, 400, 40))
-	_kaiju = _label(24, Vector2(0, 0), Rect2(30, 60, 400, 34))
-	_hp = _bar(Vector2(30, 105), Color(0.9, 0.15, 0.1))
-	_boost = _bar(Vector2(30, 135), Color(0.2, 0.7, 1.0))
-	_msg = _label(46, Vector2(0.5, 0), Rect2(-500, 140, 1000, 140))
+	_score = _label(22, Vector2(0, 0), Rect2(30, 20, 400, 30))
+	_kaiju = _label(18, Vector2(0, 0), Rect2(30, 50, 400, 26))
+	_hp = _bar(Vector2(30, 84), Color(0.9, 0.15, 0.1))
+	_boost = _bar(Vector2(30, 110), Color(0.2, 0.7, 1.0))
+	_msg = _label(34, Vector2(0.5, 0), Rect2(-500, 140, 1000, 120))
 	_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_msg.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_prompt = _label(28, Vector2(0.5, 1), Rect2(-300, -220, 600, 40))
+	_prompt = _label(20, Vector2(0.5, 1), Rect2(-300, -200, 600, 30))
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_help = _label(16, Vector2(0, 1), Rect2(30, -120, 700, 100))
+	_help = _label(13, Vector2(0, 1), Rect2(30, -100, 760, 84))
 	_help.modulate = Color(1, 1, 1, 0.75)
 
 
@@ -42,9 +45,10 @@ func _label(font_size: int, anchor: Vector2, rect: Rect2) -> Label:
 	l.offset_top = rect.position.y
 	l.offset_right = rect.position.x + rect.size.x
 	l.offset_bottom = rect.position.y + rect.size.y
+	l.add_theme_font_override("font", FONT)
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_constant_override("outline_size", 6)
 	add_child(l)
 	return l
 
@@ -52,7 +56,7 @@ func _label(font_size: int, anchor: Vector2, rect: Rect2) -> Label:
 func _bar(pos: Vector2, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.position = pos
-	bar.size = Vector2(260, 20)
+	bar.size = Vector2(220, 16)
 	bar.show_percentage = false
 	bar.max_value = 1.0
 	var fill := StyleBoxFlat.new()

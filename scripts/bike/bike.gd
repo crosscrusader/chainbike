@@ -12,9 +12,12 @@ extends RigidBody3D
 ##   "tire bite" force that presses the tire into the surface. Because these
 ##   forces are built from whatever surface the tire is touching, the same code
 ##   drives on the road, up the curved wall bases, and along walls.
-## - The bike sticks to buildings: on a wall, gravity points into the wall instead of
-##   down (stick_* settings), so it can ride or even stop there, and it curls over roof
-##   edges and building corners. Hold boost over an edge to launch off instead.
+## - Hold the stick button (Shift / LB) and the bike sticks to any surface: gravity points
+##   into it, so it can ride or even stop on walls and ceilings, it curls over roof edges
+##   and building corners, and it gets pulled onto surfaces it flies close to. Without it,
+##   the bike only stays on a wall while it is going fast, and rides straight off edges.
+## - Surfaces that move (the big robot worms) report their velocity with
+##   get_surface_velocity(point); tire forces work relative to that, so the bike rides along.
 ## - Steering and lean are an arcade layer on top: yaw rate follows the steering
 ##   input (limited by a max cornering acceleration, like a MotoGP bike), and the
 ##   bike leans into the turn by the angle physics would ask for (atan(a / g)).
@@ -41,6 +44,7 @@ const BUMP_RADIUS := 0.32 * SIZE              # (it takes over if the suspension
 @export var drag_coeff := 0.75         # gives ~160 km/h top speed
 @export var rolling_resist := 0.02     # m/s^2 per m/s
 @export var reverse_speed := 5.0
+@export var engine_brake := 5.0          # m/s^2, coasting on a moving surface (matches its speed)
 @export_group("Suspension")
 # Tuned at SIZE 1 (26000 / 600000 / 3000) and divided by SIZE, SIZE^3 and sqrt(SIZE)
 # so the bigger bike sags and bottoms out at the same fraction of its (longer) travel.
@@ -77,6 +81,7 @@ var throttle := 0.0
 var brake := 0.0
 var steer := 0.0
 var boosting := false
+var stick_held := false                # stick button held: cling to any surface
 var boost_fuel := 1.0
 
 var grounded := false
@@ -257,6 +262,7 @@ func _read_input(delta: float) -> void:
 		brake = 0.0
 		steer = 0.0
 		boosting = false
+		stick_held = rider == null and autopilot == null   # parked bikes stay put, even on a wall
 		return
 	var s_in := 0.0
 	if autopilot is Dictionary:
@@ -264,11 +270,13 @@ func _read_input(delta: float) -> void:
 		brake = autopilot.get("brake", 0.0)
 		s_in = autopilot.get("steer", 0.0)
 		boosting = autopilot.get("boost", false) and boost_fuel > 0.0
+		stick_held = autopilot.get("stick", false)
 	else:
 		throttle = Input.get_action_strength("throttle")
 		brake = Input.get_action_strength("brake")
 		s_in = Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
 		boosting = Input.is_action_pressed("boost") and boost_fuel > 0.0
+		stick_held = Input.is_action_pressed("stick")
 		if Input.is_action_just_pressed("reset"):
 			_reset_requested = true
 	steer = move_toward(steer, s_in, delta * 5.0)
@@ -339,7 +347,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var spring := maxf(spring_k * comp + spring_k3 * comp * comp * comp + damper * comp_rate, 0.0)
 			var patch: Vector3 = hit.position
 			state.apply_force(n * spring * clampf(n.dot(up) * 1.5, 0.0, 1.0), patch - xf.origin)
-			contacts[wi].append([patch, n, spring])
+			contacts[wi].append([patch, n, spring, _surface_velocity(hit.collider, patch)])
 		_prev_comp[wi] = comp
 		wheel_offset[wi] = comp
 
@@ -369,7 +377,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if n.dot(bump_centers[best] - p) < 0.0:
 			n = -n
 		var patch: Vector3 = bump_centers[best] - n * BUMP_RADIUS
-		contacts[best].append([patch, n, -1.0])
+		contacts[best].append([patch, n, -1.0, _surface_velocity(col, patch)])
 
 	wheel_contact[0] = contacts[0].size() > 0
 	wheel_contact[1] = contacts[1].size() > 0
@@ -397,7 +405,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	on_wall = grounded and ground_normal.y < 0.5
 
 	# ---- Gravity: into the wall while stuck to one, straight down otherwise ----
-	var near_wall := stick_enabled and (on_wall or _air_stuck)
+	# Without the stick button a wall only holds the bike while it is going fast.
+	var near_wall := stick_enabled and ((on_wall and (stick_held or speed > bite_full_speed * 0.6)) or _air_stuck)
 	var want_down := -ground_normal if near_wall else Vector3.DOWN
 	surface_down = want_down if grounded else _blend_dir(surface_down, want_down, clampf(dt * 10.0, 0.0, 1.0))
 	if _wrap_time <= 0.0:
@@ -423,7 +432,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Speed-based tire bite (presses tires into whatever surface they ride on)
 	var bite := bite_max * clampf((speed - bite_min_speed) / (bite_full_speed - bite_min_speed), 0.0, 1.0)
 
-	if near_wall:
+	if near_wall and stick_held:
 		bite = maxf(bite, stick_accel)
 
 	# Rear-wheel drive. When the front tire is pressed against a rising surface
@@ -453,7 +462,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			drive_dir = drive_dir.normalized()
 			var lat_dir := drive_dir.cross(n).normalized()
 			var r := p - xf.origin
-			var vc := v + w.cross(r)
+			var vc: Vector3 = v + w.cross(r) - c[3]   # relative to the surface (it may be moving)
 			var v_long := vc.dot(drive_dir)
 			var v_lat := vc.dot(lat_dir)
 
@@ -478,6 +487,11 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			if reverse:
 				f_long -= 4.0 * mass * share
 			f_long -= v_long * rolling_resist * mass * share
+			# On a moving surface (a giant worm) coasting means riding along with it:
+			# engine braking pulls the bike to the surface's speed.
+			var surf_v: Vector3 = c[3]
+			if surf_v.length_squared() > 0.25 and throttle < 0.05 and brake < 0.05:
+				f_long -= signf(v_long) * minf(engine_brake, absf(v_long) / dt) * mass * share
 
 			var f_lat := -v_lat * lateral_stiffness * mass * share
 			var f_l := drive_dir * f_long
@@ -568,7 +582,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 ## to stick to, and _wrap_velocity when the bike should curl around an edge.
 func _air_reference(space: PhysicsDirectSpaceState3D, pos: Vector3, up: Vector3, v: Vector3, dt: float) -> Vector3:
 	var dir := v.normalized()
-	if stick_enabled and not boosting and alive:
+	if stick_enabled and stick_held and alive:
 		# 1. Just left a surface: is there another face around the edge?
 		if air_time < 0.9 and speed > 1.0:
 			var edge := _find_wrap(space, pos, dir)
@@ -597,7 +611,7 @@ func _air_reference(space: PhysicsDirectSpaceState3D, pos: Vector3, up: Vector3,
 		for r in rays:
 			var q_wall := PhysicsRayQueryParameters3D.create(pos, pos + r, 1, [get_rid()])
 			var hit := space.intersect_ray(q_wall)
-			if hit and hit.collider is Node and (hit.collider as Node).is_in_group("building") and absf(hit.normal.y) < 0.5:
+			if hit and hit.collider is Node and (hit.collider as Node).is_in_group("drivable") and hit.normal.dot(-surface_down) < 0.8:
 				var d: float = pos.distance_to(hit.position)
 				if d < best and v.dot(hit.normal) < 6.0:
 					best = d
@@ -627,11 +641,18 @@ func _find_wrap(space: PhysicsDirectSpaceState3D, pos: Vector3, dir: Vector3) ->
 		var from: Vector3 = pos - _left_normal * depth + fwd_dir * 0.5 * SIZE
 		var q := PhysicsRayQueryParameters3D.create(from, from - fwd_dir * 7.0 * SIZE, 1, [get_rid()])
 		var hit := space.intersect_ray(q)
-		if hit and hit.collider is Node and (hit.collider as Node).is_in_group("building") and hit.normal.dot(fwd_dir) > 0.6:
+		if hit and hit.collider is Node and (hit.collider as Node).is_in_group("drivable") and hit.normal.dot(fwd_dir) > 0.6:
 			_wrap_fwd = fwd_dir
 			_curling = true
 			return hit.normal
 	_curling = false
+	return Vector3.ZERO
+
+
+## Velocity of a surface point (zero unless the surface moves, like a robot worm).
+static func _surface_velocity(col: Object, point: Vector3) -> Vector3:
+	if col and col.has_method("get_surface_velocity"):
+		return col.get_surface_velocity(point)
 	return Vector3.ZERO
 
 

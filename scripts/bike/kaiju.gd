@@ -1,6 +1,6 @@
 class_name Kaiju
 extends Node3D
-## A giant segmented worm that crawls around the outside of a building,
+## A giant segmented robot worm that crawls around the outside of a building,
 ## sometimes draping over the roof edge. Each segment can be sawn off. Cutting a
 ## segment severs everything behind it, which falls off as chunks. The worm dies
 ## when its head is cut or when fewer than MIN_SEGMENTS are still attached.
@@ -51,6 +51,7 @@ var _body_meshes: Array[MeshInstance3D] = []
 var _chomp := 0.0            # 1 right after a bite, fades out
 var _blink := 2.0
 var _squash: Array[float] = []
+var _light_mat: StandardMaterial3D
 
 
 func setup(b: Dictionary, rng: RandomNumberGenerator) -> void:
@@ -72,16 +73,48 @@ func setup(b: Dictionary, rng: RandomNumberGenerator) -> void:
 	_s = rng.randf() * _perim
 
 
+const BASE_EMIT := Color(0.0, 0.0, 0.0)
+const HURT_EMIT := Color(1.0, 0.25, 0.05)
+
+
+static func _metal(color: Color, metallic := 0.55, rough := 0.4) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metallic
+	m.roughness = rough
+	return m
+
+
+static func _glow(color: Color, energy := 3.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.emission_enabled = true
+	m.emission = color
+	m.emission_energy_multiplier = energy
+	return m
+
+
+static func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+
+## A robot worm: armoured box segments joined by dark couplings, a glowing spine strip,
+## orange fins, and a head with a red visor and pincer jaws.
 func _ready() -> void:
-	var spike_mat := StandardMaterial3D.new()
-	spike_mat.albedo_color = Color(0.85, 0.9, 0.6)
-	var eye_mat := StandardMaterial3D.new()
-	eye_mat.albedo_color = Color(1.0, 0.85, 0.1)
-	eye_mat.emission_enabled = true
-	eye_mat.emission = Color(1.0, 0.7, 0.0)
-	eye_mat.emission_energy_multiplier = 3.0
-	var mouth_mat := StandardMaterial3D.new()
-	mouth_mat.albedo_color = Color(0.5, 0.05, 0.1)
+	var joint_mat := _metal(Color(0.07, 0.07, 0.08), 0.9, 0.5)
+	var fin_mat := _metal(Color(0.9, 0.42, 0.08), 0.6, 0.4)
+	var vent_mat := _glow(Color(1.0, 0.45, 0.1), 1.5)
+	_light_mat = _glow(Color(0.2, 0.9, 1.0), 2.5)
+	var visor_mat := _glow(Color(1.0, 0.1, 0.05), 4.0)
+	var mouth_mat := _glow(Color(1.0, 0.35, 0.05), 2.0)
+	var jaw_mat := _metal(Color(0.75, 0.76, 0.8), 0.95, 0.25)
 
 	for i in seg_count:
 		var f := float(i) / float(max(seg_count - 1, 1))
@@ -90,65 +123,37 @@ func _ready() -> void:
 			r = radius * 1.3
 		var seg := Node3D.new()
 		add_child(seg)
-		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = r
-		sm.height = r * 2.0
-		mi.mesh = sm
-		mi.scale = Vector3(1.0, 0.85, 1.15)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.18, 0.62, 0.2) if i % 2 == 0 else Color(0.12, 0.48, 0.16)
-		mat.roughness = 0.45
+		# Armoured body (child 0: also used for the falling pieces).
+		var mat := _metal(Color(0.55, 0.57, 0.63) if i % 2 == 0 else Color(0.4, 0.42, 0.48))
 		mat.emission_enabled = true
-		mat.emission = Color(0.05, 0.25, 0.02)
-		mat.emission_energy_multiplier = 0.3
-		mi.material_override = mat
-		seg.add_child(mi)
+		mat.emission = BASE_EMIT
+		var mi := _box(seg, Vector3(r * 1.7, r * 1.35, r * 1.45), Vector3.ZERO, mat)
 		_body_meshes.append(mi)
 		_squash.append(0.0)
-
-		# Back spike
-		var spike := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.0
-		cm.bottom_radius = r * 0.3
-		cm.height = r * 0.9
-		spike.mesh = cm
-		spike.material_override = spike_mat
-		spike.position = Vector3(0, r * 0.95, 0)
-		seg.add_child(spike)
+		# Coupling to the next segment
+		var joint := MeshInstance3D.new()
+		var jc := CylinderMesh.new()
+		jc.top_radius = r * 0.62
+		jc.bottom_radius = r * 0.62
+		jc.height = r * 0.7
+		jc.radial_segments = 8
+		joint.mesh = jc
+		joint.rotation.x = PI * 0.5
+		joint.position = Vector3(0, 0, r * 0.75)
+		joint.material_override = joint_mat
+		seg.add_child(joint)
+		# Spine light, fin, side vents
+		_box(seg, Vector3(r * 0.22, r * 0.08, r * 1.15), Vector3(0, r * 0.7, 0), _light_mat)
+		_box(seg, Vector3(r * 0.12, r * 0.75, r * 0.7), Vector3(0, r * 1.0, r * 0.15), fin_mat)
+		for sx in [-1.0, 1.0]:
+			_box(seg, Vector3(r * 0.05, r * 0.5, r * 0.9), Vector3(sx * r * 0.86, 0, 0), vent_mat)
 
 		if i == 0:
+			var visor := _box(seg, Vector3(r * 1.3, r * 0.22, r * 0.1), Vector3(0, r * 0.28, -r * 0.74), visor_mat)
+			_eyes.append(visor)
 			for sx in [-1.0, 1.0]:
-				var eye := MeshInstance3D.new()
-				var em := SphereMesh.new()
-				em.radius = r * 0.18
-				em.height = r * 0.36
-				eye.mesh = em
-				eye.material_override = eye_mat
-				eye.position = Vector3(sx * r * 0.45, r * 0.35, -r * 0.85)
-				seg.add_child(eye)
-				_eyes.append(eye)
-				var jaw := MeshInstance3D.new()
-				var jm := CylinderMesh.new()
-				jm.top_radius = 0.0
-				jm.bottom_radius = r * 0.18
-				jm.height = r * 1.1
-				jaw.mesh = jm
-				jaw.material_override = spike_mat
-				jaw.position = Vector3(sx * r * 0.35, -r * 0.2, -r * 1.2)
-				jaw.rotation = Vector3(-PI * 0.5, sx * 0.35, 0)
-				seg.add_child(jaw)
-				_jaws.append(jaw)
-			var mouth := MeshInstance3D.new()
-			var mm := SphereMesh.new()
-			mm.radius = r * 0.4
-			mm.height = r * 0.5
-			mouth.mesh = mm
-			mouth.material_override = mouth_mat
-			mouth.position = Vector3(0, -r * 0.15, -r * 0.9)
-			seg.add_child(mouth)
-			_mouth = mouth
+				_jaws.append(_box(seg, Vector3(r * 0.2, r * 0.2, r * 1.1), Vector3(sx * r * 0.5, -r * 0.35, -r * 1.05), jaw_mat))
+			_mouth = _box(seg, Vector3(r * 0.7, r * 0.35, r * 0.1), Vector3(0, -r * 0.3, -r * 0.74), mouth_mat)
 
 		var area := Area3D.new()
 		area.collision_layer = 8
@@ -283,8 +288,8 @@ func _update_body(delta: float) -> void:
 		segs[i].transform = Transform3D(_basis_from(fwd, _normals[i]), positions[i])
 		if flash[i] > 0.0:
 			flash[i] = maxf(flash[i] - delta * 4.0, 0.0)
-			mats[i].emission = Color(0.05, 0.25, 0.02).lerp(Color(1.0, 0.2, 0.1), flash[i])
-			mats[i].emission_energy_multiplier = 0.3 + flash[i] * 2.0
+			mats[i].emission = BASE_EMIT.lerp(HURT_EMIT, flash[i])
+			mats[i].emission_energy_multiplier = flash[i] * 2.5
 
 
 ## Breathing that ripples down the body, jaws that open while lunging and snap on a bite,
@@ -295,15 +300,15 @@ func _animate(delta: float) -> void:
 		if not attached[i]:
 			continue
 		_squash[i] = move_toward(_squash[i], 0.0, delta * 3.0)
-		var breath := sin(_time * 2.2 - i * 0.55) * 0.06
-		var hurt := sin(_time * 45.0) * 0.16 * _squash[i]
-		_body_meshes[i].scale = Vector3(1.0 + breath + hurt, 0.85 + breath - hurt, 1.15 - breath)
+		var pump := sin(_time * 4.0 - i * 0.8) * 0.03          # pistons pumping down the body
+		var hurt := sin(_time * 45.0) * 0.12 * _squash[i]
+		_body_meshes[i].scale = Vector3(1.0 + hurt, 1.0 - hurt, 1.0 + pump)
 	var open := _lunge * (0.45 + 0.25 * sin(_time * 14.0)) + 0.08 * sin(_time * 2.2)
 	if _chomp > 0.0:
 		open = lerpf(open, -0.25 if _chomp > 0.6 else 0.7, _chomp)
 	for j in _jaws.size():
 		var side := -1.0 if j == 0 else 1.0
-		_jaws[j].rotation = Vector3(-PI * 0.5, side * (0.35 + open), 0)
+		_jaws[j].rotation = Vector3(0, side * (0.3 + open), 0)
 	if _mouth:
 		_mouth.scale = Vector3(1.0 + open * 0.6, 1.0 + open * 1.4, 1.0)
 	_blink -= delta
@@ -312,6 +317,11 @@ func _animate(delta: float) -> void:
 	var lid := 0.1 if _blink < 0.12 else 1.0 + _lunge * 0.25
 	for e in _eyes:
 		e.scale.y = lid
+	# Spine lights go from cyan to red when it attacks.
+	if _light_mat:
+		var c := Color(0.2, 0.9, 1.0).lerp(Color(1.0, 0.1, 0.05), _lunge)
+		_light_mat.albedo_color = c
+		_light_mat.emission = c
 
 
 func _basis_from(fwd: Vector3, up: Vector3) -> Basis:
@@ -339,7 +349,7 @@ func saw_hit(i: int, dmg: float, at: Vector3) -> void:
 	flash[i] = 1.0
 	_squash[i] = 1.0
 	if randf() < 0.35:
-		FX.burst(get_parent(), at.lerp(segs[i].global_position, 0.5), Color(0.3, 1.0, 0.2), 6, 7.0, 0.12, 0.6)
+		FX.burst(get_parent(), at.lerp(segs[i].global_position, 0.5), Color(1.0, 0.7, 0.2), 6, 9.0, 0.08, 0.4)   # sparks
 	if hp[i] <= 0.0:
 		_cut(i)
 
@@ -347,8 +357,8 @@ func saw_hit(i: int, dmg: float, at: Vector3) -> void:
 func _cut(i: int) -> void:
 	attached[i] = false
 	var pos := segs[i].global_position
-	FX.burst(get_parent(), pos, Color(0.25, 0.95, 0.15), 40, 12.0, 0.2, 1.1)
-	FX.chunks(get_parent(), pos, Color(0.15, 0.55, 0.15), 5, seg_r[i] * 0.5, 10.0)
+	FX.burst(get_parent(), pos, Color(1.0, 0.6, 0.15), 40, 14.0, 0.15, 0.9)
+	FX.chunks(get_parent(), pos, Color(0.3, 0.32, 0.36), 5, seg_r[i] * 0.5, 10.0)
 	segs[i].visible = false
 	areas[i].set_deferred("monitorable", false)
 	for j in range(i + 1, seg_count):
@@ -376,6 +386,6 @@ func _die() -> void:
 	for j in seg_count:
 		if attached[j]:
 			_detach(j)
-	FX.burst(get_parent(), segs[0].global_position, Color(0.4, 1.0, 0.2), 80, 18.0, 0.3, 1.5)
+	FX.burst(get_parent(), segs[0].global_position, Color(1.0, 0.55, 0.1), 80, 18.0, 0.3, 1.5)
 	died.emit(self)
 	get_tree().create_timer(12.0).timeout.connect(queue_free)

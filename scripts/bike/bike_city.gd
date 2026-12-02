@@ -23,6 +23,7 @@ var _old_steps := 8
 var hud: HUD
 var city: City
 var kaijus: Array = []
+var giant_worms: Array = []
 var kaiju_total := 0
 var score := 0
 var game_over := false
@@ -58,6 +59,7 @@ func _ready() -> void:
 	add_child(hud)
 
 	_spawn_kaijus()
+	_spawn_giant_worms()
 	for i in BLOB_COUNT:
 		_spawn_blob(false)
 	hud.flash("CHAINSAWBIKE\nSaw the Kaiju into pieces!", 4.0)
@@ -177,6 +179,21 @@ func _spawn_kaijus() -> void:
 	cam.kaijus = kaijus
 
 
+## Big rideable robot worms, each looping round a city block on the roads.
+func _spawn_giant_worms() -> void:
+	var step := City.BLOCK + City.ROAD
+	var first := -city.half_size + City.ROAD * 0.5
+	# [block x, block z, start (0..1 round the loop), speed]
+	for w in [[0, 3, 0.1, 5.0], [3, 1, 0.6, 6.0], [3, 4, 0.35, 4.5]]:
+		var x0: float = first + w[0] * step
+		var z0: float = first + w[1] * step
+		var worm := GiantWorm.new()
+		worm.name = "GiantWorm%d" % giant_worms.size()
+		worm.setup(Rect2(x0, z0, step, step), w[2], w[3])
+		add_child(worm)
+		giant_worms.append(worm)
+
+
 func _spawn_blob(far_from_bike: bool) -> void:
 	if city.road_points.is_empty():
 		return
@@ -277,7 +294,8 @@ func _setup_input() -> void:
 	_action("brake", [_key(KEY_S), _key(KEY_DOWN), _axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
 	_action("steer_left", [_key(KEY_A), _key(KEY_LEFT), _axis(JOY_AXIS_LEFT_X, -1.0)])
 	_action("steer_right", [_key(KEY_D), _key(KEY_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0)])
-	_action("boost", [_key(KEY_SPACE), _key(KEY_SHIFT), _button(JOY_BUTTON_A)])
+	_action("boost", [_key(KEY_SPACE), _button(JOY_BUTTON_A)])
+	_action("stick", [_key(KEY_SHIFT), _button(JOY_BUTTON_LEFT_SHOULDER)])
 	_action("reset", [_key(KEY_R), _button(JOY_BUTTON_Y)])
 	_action("camera", [_key(KEY_C), _button(JOY_BUTTON_BACK)])
 	_action("restart", [_key(KEY_ENTER), _button(JOY_BUTTON_START)])

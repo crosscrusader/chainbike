@@ -59,7 +59,7 @@ var air_mode: AirMode = AirMode.NONE
 @export var roll_skin := 0.12
 
 @export_group("Shooting")
-@export var bullet_speed := 60.0
+@export var bullet_speed := 150.0
 @export var bullet_lifetime := 3.0
 ## How far the crosshair looks for something to hit.
 @export var aim_range := 200.0
